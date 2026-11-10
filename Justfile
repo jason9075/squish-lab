@@ -1,6 +1,11 @@
 set shell := ["sh", "-c"]
 
-default: dev
+[private]
+default: help
+
+# List available recipes
+help:
+  @just --list --unsorted
 
 # Install npm dependencies (--ignore-scripts skips esbuild postinstall on NixOS noexec)
 install:

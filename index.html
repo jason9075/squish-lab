@@ -25,6 +25,7 @@
   <main id="layout">
     <section id="stage">
       <canvas id="canvas" aria-label="MPM simulation view"></canvas>
+      <div id="scale-label" title="The simulation box is 20 cm × 20 cm">20 cm</div>
       <ol id="phases" aria-label="Substep phases">
         <li data-phase="0"><b>1</b> P2G <span>scatter mass &amp; momentum</span></li>
         <li data-phase="1"><b>2</b> Grid <span>forces &amp; walls</span></li>
@@ -41,22 +42,34 @@
           <select id="scene"></select>
         </div>
         <div class="row">
+          <label for="obstacles">Obstacles</label>
+          <select id="obstacles"></select>
+        </div>
+        <div class="row">
           <label for="resolution">Grid</label>
           <select id="resolution">
             <option value="48">48 × 48</option>
             <option value="64" selected>64 × 64</option>
             <option value="96">96 × 96</option>
-            <option value="128">128 × 128</option>
           </select>
         </div>
       </section>
 
       <section class="group">
         <h2>Mouse tool</h2>
-        <div class="segmented" role="radiogroup" aria-label="Mouse tool" id="tool">
-          <button type="button" data-value="stir" class="active">Stir</button>
-          <button type="button" data-value="spawn">Spawn</button>
-          <button type="button" data-value="inspect">Inspect</button>
+        <div class="segmented" role="radiogroup" aria-label="Mouse tool" id="tool" style="--cols: 4">
+          <button type="button" data-value="brush" class="active" title="Soft force blob (1)">Brush</button>
+          <button type="button" data-value="rod" title="Rigid rod (2)">Rod</button>
+          <button type="button" data-value="spatula" title="Rigid spatula (3)">Spatula</button>
+          <button type="button" data-value="fork" title="Rigid fork (4)">Fork</button>
+          <button type="button" data-value="spoon" title="Rigid spoon (5)">Spoon</button>
+          <button type="button" data-value="spawn" title="Add material (6)">Spawn</button>
+          <button type="button" data-value="inspect" title="Pick a particle (7)">Inspect</button>
+        </div>
+        <div class="rotate-row" id="rotate-row">
+          <button type="button" id="rot-ccw" title="Rotate counter-clockwise (Q)">⟲</button>
+          <button type="button" id="rot-cw" title="Rotate clockwise (E)">⟳</button>
+          <span class="hint">Left-drag to use · hold right-drag, wheel or Q / E to rotate</span>
         </div>
         <div class="segmented" role="radiogroup" aria-label="Spawn material" id="spawn-mat">
           <button type="button" data-value="0" class="active"><i class="sw sw-water"></i>Water</button>
@@ -77,11 +90,12 @@
           </select>
         </div>
         <div class="row">
-          <label for="grid-view">Grid nodes</label>
+          <label for="grid-view">Grid view</label>
           <select id="grid-view">
             <option value="none">Hidden</option>
             <option value="mass">Mass</option>
             <option value="velocity">Velocity</option>
+            <option value="cells">Cells</option>
           </select>
         </div>
         <label class="check"><input type="checkbox" id="grid-lines" /> Grid lines</label>
@@ -100,11 +114,15 @@
         </div>
         <div class="slider">
           <label for="p-g">Gravity g <output id="o-g"></output></label>
-          <input type="range" id="p-g" min="0" max="120" step="1" value="50" />
+          <input type="range" id="p-g" min="0" max="25" step="0.1" value="9.8" />
         </div>
         <div class="slider">
           <label for="p-xi">Snow hardening ξ <output id="o-xi"></output></label>
           <input type="range" id="p-xi" min="0" max="20" step="0.5" value="10" />
+        </div>
+        <div class="slider">
+          <label for="p-mu">Collider friction μ <output id="o-mu"></output></label>
+          <input type="range" id="p-mu" min="0" max="1.5" step="0.05" value="0.4" />
         </div>
         <div class="slider">
           <label for="p-speed">Sim speed <output id="o-speed"></output></label>
@@ -117,7 +135,7 @@
         <div id="inspector-body" class="muted"><span>Pick the <b>Inspect</b> tool and click a particle.</span></div>
       </section>
 
-      <p class="keys">Keys: <kbd>Space</kbd> play · <kbd>S</kbd> substep · <kbd>P</kbd> phase · <kbd>R</kbd> reset · <kbd>G</kbd> grid lines</p>
+      <p class="keys">Keys: <kbd>Space</kbd> play · <kbd>S</kbd> substep · <kbd>P</kbd> phase · <kbd>R</kbd> reset · <kbd>G</kbd> grid lines · <kbd>1</kbd>–<kbd>7</kbd> tools · <kbd>Q</kbd> <kbd>E</kbd> or right-drag rotate</p>
     </aside>
   </main>
 

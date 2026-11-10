@@ -6,9 +6,71 @@
 //   gridUpdate() momentum -> velocity, gravity, mouse force, walls
 //   g2p()        grid -> particles: velocity, affine matrix C, advection
 
+// The unit box is 20 cm wide: positions are in box widths, so 1 box/s = 0.2 m/s and
+// real gravity 9.8 m/s² becomes 9.8 / 0.2 = 49 box/s². Time is in real seconds.
+export const BOX_METERS = 0.2;
+
 export const WATER = 0;
 export const JELLY = 1;
 export const SNOW = 2;
+
+// ---- collider shapes (signed distance functions) --------------------------------------------
+// circle  { kind, x, y, r }
+// capsule { kind, ax, ay, bx, by, r }
+// box     { kind, x, y, hx, hy, angle }
+// arc     { kind, x, y, R, t, dir, half }  thick arc of radius R, half-thickness t, centred on
+//                                           direction `dir` and spanning ±half radians
+export function prepareShape(s) {
+  s = { ...s };
+  if (s.kind === 'box') { s.c = Math.cos(s.angle || 0); s.s = Math.sin(s.angle || 0); }
+  if (s.kind === 'arc') {
+    s.t0x = s.x + s.R * Math.cos(s.dir - s.half); s.t0y = s.y + s.R * Math.sin(s.dir - s.half);
+    s.t1x = s.x + s.R * Math.cos(s.dir + s.half); s.t1y = s.y + s.R * Math.sin(s.dir + s.half);
+  }
+  return s;
+}
+
+export function shapeSdf(s, px, py) {
+  switch (s.kind) {
+    case 'circle': return Math.hypot(px - s.x, py - s.y) - s.r;
+    case 'capsule': {
+      const pax = px - s.ax, pay = py - s.ay, bax = s.bx - s.ax, bay = s.by - s.ay;
+      const h = Math.min(1, Math.max(0, (pax * bax + pay * bay) / (bax * bax + bay * bay)));
+      return Math.hypot(pax - bax * h, pay - bay * h) - s.r;
+    }
+    case 'box': {
+      const dx = px - s.x, dy = py - s.y;
+      const qx = Math.abs(s.c * dx + s.s * dy) - s.hx, qy = Math.abs(-s.s * dx + s.c * dy) - s.hy;
+      return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
+    }
+    case 'arc': {
+      const dx = px - s.x, dy = py - s.y;
+      let d = Math.atan2(dy, dx) - s.dir;
+      d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+      if (Math.abs(d) <= s.half) return Math.abs(Math.hypot(dx, dy) - s.R) - s.t;
+      return Math.min(Math.hypot(px - s.t0x, py - s.t0y), Math.hypot(px - s.t1x, py - s.t1y)) - s.t;
+    }
+  }
+  return Infinity;
+}
+
+export function shapesSdf(shapes, px, py) {
+  let d = Infinity;
+  for (let k = 0; k < shapes.length; k++) d = Math.min(d, shapeSdf(shapes[k], px, py));
+  return d;
+}
+
+// distance from the origin that encloses every shape (cheap early-out for moving tools)
+function boundingRadius(shapes) {
+  let r = 0;
+  for (const s of shapes) {
+    if (s.kind === 'circle') r = Math.max(r, Math.hypot(s.x, s.y) + s.r);
+    else if (s.kind === 'capsule') r = Math.max(r, Math.hypot(s.ax, s.ay) + s.r, Math.hypot(s.bx, s.by) + s.r);
+    else if (s.kind === 'box') r = Math.max(r, Math.hypot(s.x, s.y) + Math.hypot(s.hx, s.hy));
+    else if (s.kind === 'arc') r = Math.max(r, Math.hypot(s.x, s.y) + s.R + s.t);
+  }
+  return r;
+}
 
 export class MPM {
   constructor({ n = 96, capacity = 40000 } = {}) {
@@ -28,14 +90,83 @@ export class MPM {
     // material / world parameters
     this.E = 1000;          // Young's modulus
     this.nu = 0.2;          // Poisson's ratio
-    this.gravity = 50;
+    this.gravity = 9.8 / BOX_METERS; // box widths / s²
     this.hardening = 10;    // snow hardening coefficient ξ: h = exp(ξ (1 - Jp))
     this.thetaC = 2.5e-2;   // snow critical compression
     this.thetaS = 4.5e-3;   // snow critical stretch
     this.frameTime = 2e-3;  // simulated seconds per rendered frame
 
+    this.friction = 0.4;    // Coulomb friction against obstacles and tools
+
     this.mouse = { active: false, x: 0, y: 0, vx: 0, vy: 0, radius: 0.06 };
+    this.obstacles = [];
+    // A kinematic rigid tool. Shapes live in its local frame; the pose moves from (x0,y0,a0)
+    // to (x1,y1,a1) over one rendered frame and is interpolated per substep.
+    this.tool = {
+      shapes: [], radius: 0, active: false,
+      x0: 0, y0: 0, a0: 0, x1: 0, y1: 0, a1: 0,
+      x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0,
+    };
+    this._cv = new Float64Array(2);
+    this._nrm = new Float64Array(2);
     this.setResolution(n);
+  }
+
+  setObstacles(shapes) {
+    this.obstacles = shapes.map(prepareShape);
+    this.bakeObstacles();
+    const pad = 0.5 * this.dx;
+    this.removeWhere((p) => shapesSdf(this.obstacles, this.px[p], this.py[p]) < pad);
+  }
+
+  // Static obstacles never move, so their distance and normal per node are computed once.
+  bakeObstacles() {
+    const { n, dx } = this, N = n * n;
+    this.obsD = new Float32Array(N).fill(Infinity);
+    this.obsNx = new Float32Array(N);
+    this.obsNy = new Float32Array(N);
+    if (!this.obstacles.length) return;
+    const sh = this.obstacles, e = 0.25 * dx;
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const x = i * dx, y = j * dx, idx = j * n + i;
+        const d = shapesSdf(sh, x, y);
+        this.obsD[idx] = d;
+        if (d > 2 * dx) continue;
+        const gx = shapesSdf(sh, x + e, y) - shapesSdf(sh, x - e, y);
+        const gy = shapesSdf(sh, x, y + e) - shapesSdf(sh, x, y - e);
+        const L = Math.hypot(gx, gy) || 1;
+        this.obsNx[idx] = gx / L; this.obsNy[idx] = gy / L;
+      }
+  }
+
+  setToolShapes(shapes) {
+    this.tool.shapes = shapes.map(prepareShape);
+    this.tool.radius = boundingRadius(this.tool.shapes);
+  }
+
+  // Called once per rendered frame with the pointer pose. A freshly grabbed tool starts at rest.
+  moveTool(x, y, a, active) {
+    const t = this.tool;
+    if (active && !t.active) { t.x1 = x; t.y1 = y; t.a1 = a; }
+    t.x0 = t.x1; t.y0 = t.y1; t.a0 = t.a1;
+    t.x1 = x; t.y1 = y; t.a1 = a;
+    t.x = x; t.y = y; t.a = a;
+    t.active = active && t.shapes.length > 0;
+    if (!t.active) { t.vx = t.vy = t.w = 0; }
+  }
+
+  // compact the particle arrays, dropping every p for which pred(p) is true
+  removeWhere(pred) {
+    const arrs = [this.px, this.py, this.vx, this.vy, this.C00, this.C01, this.C10, this.C11,
+      this.F00, this.F01, this.F10, this.F11, this.Jp, this.mat];
+    let k = 0;
+    for (let p = 0; p < this.count; p++) {
+      if (pred(p)) continue;
+      if (k !== p) for (const a of arrs) a[k] = a[p];
+      k++;
+    }
+    this.count = k;
   }
 
   setResolution(n) {
@@ -48,6 +179,7 @@ export class MPM {
     this.gm = new Float64Array(N);
     this.gvx = new Float64Array(N);
     this.gvy = new Float64Array(N);
+    this.bakeObstacles();
     this.clear();
     this.updateDt();
   }
@@ -74,6 +206,7 @@ export class MPM {
     if (this.count >= this.capacity) return false;
     const lo = 3 * this.dx, hi = 1 - 3 * this.dx;
     if (x < lo || x > hi || y < lo || y > hi) return false;
+    if (this.obstacles.length && shapesSdf(this.obstacles, x, y) < 0.5 * this.dx) return false;
     const p = this.count++;
     this.px[p] = x; this.py[p] = y;
     this.vx[p] = vx; this.vy[p] = vy;
@@ -105,8 +238,41 @@ export class MPM {
 
   frame() {
     const k = this.substepsPerFrame();
-    for (let i = 0; i < k; i++) this.substep();
+    const t = this.tool;
+    if (t.active) {
+      // tool velocity over this frame, capped so a flick cannot launch the material to infinity
+      const T = k * this.dt;
+      let vx = (t.x1 - t.x0) / T, vy = (t.y1 - t.y0) / T;
+      const s = Math.min(1, 8 / (Math.hypot(vx, vy) || 1));
+      t.vx = vx * s; t.vy = vy * s;
+      t.w = Math.max(-30, Math.min(30, (t.a1 - t.a0) / T));
+    }
+    for (let i = 0; i < k; i++) {
+      if (t.active) {
+        const f = (i + 1) / k;
+        t.x = t.x0 + (t.x1 - t.x0) * f; t.y = t.y0 + (t.y1 - t.y0) * f; t.a = t.a0 + (t.a1 - t.a0) * f;
+      }
+      this.substep();
+    }
     return k;
+  }
+
+  // Grid-node collision against a rigid body moving with velocity (tvx, tvy) at that node:
+  // remove the approaching normal component of the relative velocity, apply Coulomb friction
+  // to the tangential part. Nodes well inside the body just move with it.
+  _collide(vx, vy, tvx, tvy, nx, ny, d) {
+    const out = this._cv;
+    if (d < -this.dx) { out[0] = tvx; out[1] = tvy; return out; }
+    let rx = vx - tvx, ry = vy - tvy;
+    const vn = rx * nx + ry * ny;
+    if (vn < 0) {
+      const tx = rx - vn * nx, ty = ry - vn * ny;
+      const tl = Math.hypot(tx, ty);
+      const k = tl > 1e-12 ? Math.max(0, tl + this.friction * vn) / tl : 0;
+      rx = tx * k; ry = ty * k;
+    }
+    out[0] = tvx + rx; out[1] = tvy + ry;
+    return out;
   }
 
   substep() {
@@ -210,10 +376,15 @@ export class MPM {
 
   // Phase 2: momentum -> velocity, external forces, boundary conditions.
   gridUpdate() {
-    const { n, dx, dt, gm, gvx, gvy, mouse } = this;
+    const { n, dx, dt, gm, gvx, gvy, mouse, obsD, obsNx, obsNy, tool } = this;
     const g = this.gravity;
     const r = mouse.radius, r2 = r * r;
     const blend = 1 - Math.exp(-dt * 400);
+    const pad = 0.5 * dx, e = 0.25 * dx;
+    const hasObs = this.obstacles.length > 0;
+    const sh = tool.shapes, tc = Math.cos(tool.a), ts = Math.sin(tool.a);
+    const toolR2 = (tool.radius + pad) ** 2;
+    const cv = this._cv;
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const idx = j * n + i;
@@ -228,11 +399,32 @@ export class MPM {
             vy += (mouse.vy - vy) * k;
           }
         }
-        // separating walls, 3 cells thick
-        if (i < 3 && vx < 0) vx = 0;
-        if (i > n - 3 && vx > 0) vx = 0;
-        if (j < 3 && vy < 0) vy = 0;
-        if (j > n - 3 && vy > 0) vy = 0;
+        if (hasObs && obsD[idx] < pad) {
+          this._collide(vx, vy, 0, 0, obsNx[idx], obsNy[idx], obsD[idx]);
+          vx = cv[0]; vy = cv[1];
+        }
+        if (tool.active) {
+          const rx = i * dx - tool.x, ry = j * dx - tool.y;
+          if (rx * rx + ry * ry < toolR2) {
+            const lx = tc * rx + ts * ry, ly = -ts * rx + tc * ry; // world → tool frame
+            const d = shapesSdf(sh, lx, ly);
+            if (d < pad) {
+              const gx = shapesSdf(sh, lx + e, ly) - shapesSdf(sh, lx - e, ly);
+              const gy = shapesSdf(sh, lx, ly + e) - shapesSdf(sh, lx, ly - e);
+              const L = Math.hypot(gx, gy) || 1;
+              const nx = (tc * gx - ts * gy) / L, ny = (ts * gx + tc * gy) / L;
+              // rigid-body velocity at this node: v + ω × r
+              this._collide(vx, vy, tool.vx - tool.w * ry, tool.vy + tool.w * rx, nx, ny, d);
+              vx = cv[0]; vy = cv[1];
+            }
+          }
+        }
+        // separating walls at 3 cells from each edge: nodes on or beyond the wall line may not
+        // move into it (including the node on the line, so material stops at the line itself)
+        if (i <= 3 && vx < 0) vx = 0;
+        if (i >= n - 3 && vx > 0) vx = 0;
+        if (j <= 3 && vy < 0) vy = 0;
+        if (j >= n - 3 && vy > 0) vy = 0;
         gvx[idx] = vx; gvy[idx] = vy;
       }
     }
@@ -243,8 +435,16 @@ export class MPM {
   // Phase 3: gather velocity and C back, move particles.
   g2p() {
     const { n, invDx, dt, gvx, gvy, px, py, vx, vy, C00, C01, C10, C11 } = this;
-    const lo = this.dx, hi = 1 - 2 * this.dx;
+    // The walls are the planes 3 cells in from each edge (the line drawn on screen). The grid
+    // boundary condition alone lets material creep about one cell past them, because a particle
+    // near the wall still interpolates from free nodes; so particles are also stopped there.
+    const lo = 3 * this.dx, hi = 1 - 3 * this.dx;
     const k = 4 * invDx;
+    const { tool } = this, cv = this._cv, nrm = this._nrm;
+    const hasObs = this.obstacles.length > 0;
+    const pad = 0.5 * this.dx, e = 0.25 * this.dx;
+    const sh = tool.shapes, tc = Math.cos(tool.a), ts = Math.sin(tool.a);
+    const toolR2 = (tool.radius + pad) ** 2;
     for (let p = 0; p < this.count; p++) {
       const gx = px[p] * invDx, gy = py[p] * invDx;
       const bx = Math.floor(gx - 0.5), by = Math.floor(gy - 0.5);
@@ -266,13 +466,58 @@ export class MPM {
           c10 += kw * uy * dpx; c11 += kw * uy * dpy;
         }
       }
+      // Grid-only collisions leak through walls thinner than the 3×3 stencil (nodes on the far
+      // side still pull the particle). Repeat the same response per particle, and push anything
+      // already inside back to the surface.
+      let x = px[p], y = py[p];
+      if (hasObs) {
+        const d = this._sampleObstacle(x, y, nrm);
+        if (d < pad) {
+          this._collide(nvx, nvy, 0, 0, nrm[0], nrm[1], 0);
+          nvx = cv[0]; nvy = cv[1];
+          if (d < 0) { x -= d * nrm[0]; y -= d * nrm[1]; }
+        }
+      }
+      if (tool.active) {
+        const rx = x - tool.x, ry = y - tool.y;
+        if (rx * rx + ry * ry < toolR2) {
+          const lx = tc * rx + ts * ry, ly = -ts * rx + tc * ry;
+          const d = shapesSdf(sh, lx, ly);
+          if (d < pad) {
+            const gx = shapesSdf(sh, lx + e, ly) - shapesSdf(sh, lx - e, ly);
+            const gy = shapesSdf(sh, lx, ly + e) - shapesSdf(sh, lx, ly - e);
+            const L = Math.hypot(gx, gy) || 1;
+            const nx = (tc * gx - ts * gy) / L, ny = (ts * gx + tc * gy) / L;
+            this._collide(nvx, nvy, tool.vx - tool.w * ry, tool.vy + tool.w * rx, nx, ny, 0);
+            nvx = cv[0]; nvy = cv[1];
+            if (d < 0) { x -= d * nx; y -= d * ny; }
+          }
+        }
+      }
+      x += dt * nvx; y += dt * nvy;
+      if (x < lo) { x = lo; if (nvx < 0) nvx = 0; } else if (x > hi) { x = hi; if (nvx > 0) nvx = 0; }
+      if (y < lo) { y = lo; if (nvy < 0) nvy = 0; } else if (y > hi) { y = hi; if (nvy > 0) nvy = 0; }
       vx[p] = nvx; vy[p] = nvy;
       C00[p] = c00; C01[p] = c01; C10[p] = c10; C11[p] = c11;
-      px[p] = Math.min(Math.max(px[p] + dt * nvx, lo), hi);
-      py[p] = Math.min(Math.max(py[p] + dt * nvy, lo), hi);
+      px[p] = x; py[p] = y;
     }
     this.phase = 0;
     this.time += dt;
+  }
+
+  // Bilinear lookup of the baked obstacle distance and normal at a particle position.
+  _sampleObstacle(x, y, out) {
+    const { n, invDx, obsD, obsNx, obsNy } = this;
+    const gx = x * invDx, gy = y * invDx;
+    const i = Math.min(Math.max(Math.floor(gx), 0), n - 2), j = Math.min(Math.max(Math.floor(gy), 0), n - 2);
+    const fx = gx - i, fy = gy - j;
+    const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+    const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+    const nx = w00 * obsNx[a] + w10 * obsNx[b] + w01 * obsNx[c] + w11 * obsNx[d];
+    const ny = w00 * obsNy[a] + w10 * obsNy[b] + w01 * obsNy[c] + w11 * obsNy[d];
+    const L = Math.hypot(nx, ny) || 1;
+    out[0] = nx / L; out[1] = ny / L;
+    return w00 * obsD[a] + w10 * obsD[b] + w01 * obsD[c] + w11 * obsD[d];
   }
 
   // ---- inspection helpers -----------------------------------------------------------------
