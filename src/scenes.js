@@ -1,0 +1,38 @@
+import { WATER, JELLY, SNOW } from './mpm.js';
+
+// Initial conditions. Coordinates are in the unit box; walls are 3 cells thick.
+export const SCENES = {
+  three: {
+    label: 'Three materials',
+    build(sim) {
+      sim.addBox(0.30, 0.05, 0.2, 0.2, WATER);
+      sim.addBox(0.40, 0.37, 0.2, 0.2, JELLY);
+      sim.addBox(0.50, 0.69, 0.2, 0.2, SNOW);
+    },
+  },
+  dam: {
+    label: 'Dam break',
+    build(sim) {
+      sim.addBox(0.04, 0.04, 0.32, 0.62, WATER);
+    },
+  },
+  jelly: {
+    label: 'Jelly drop',
+    build(sim) {
+      sim.addBox(0.12, 0.45, 0.22, 0.22, JELLY);
+      sim.addBox(0.55, 0.05, 0.16, 0.34, JELLY);
+      sim.addDisk(0.63, 0.72, 0.09, JELLY);
+    },
+  },
+  snow: {
+    label: 'Snowball impact',
+    build(sim) {
+      sim.addBox(0.50, 0.04, 0.42, 0.14, SNOW);
+      sim.addDisk(0.22, 0.55, 0.11, SNOW, 2.5, -1.0);
+    },
+  },
+  empty: {
+    label: 'Empty box',
+    build() {},
+  },
+};
