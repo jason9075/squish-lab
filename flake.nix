@@ -1,5 +1,5 @@
 {
-  description = "mpm-vis — interactive 2D MLS-MPM playground (Three.js + Vite)";
+  description = "squish-lab — interactive 2D MLS-MPM playground (Three.js + Vite)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -18,7 +18,7 @@
             just
           ];
           shellHook = ''
-            echo "mpm-vis dev shell ready. Run: just install && just dev"
+            echo "squish-lab dev shell ready. Run: just install && just dev"
           '';
         };
       });

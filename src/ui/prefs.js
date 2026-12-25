@@ -1,7 +1,7 @@
 // What the page remembers between visits: language, last lesson, finished lessons.
 // Storage can be blocked or full; the page then just starts fresh each time.
 
-const KEY = 'mpm-vis';
+const KEY = 'squish-lab';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { /* start fresh */ }
 

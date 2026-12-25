@@ -1,6 +1,9 @@
-# mpm-vis
+# Squish Lab
 
-An interactive 2D explicit MLS-MPM playground. It shows how particles and the background grid trade mass, momentum and stress.
+**Try it: https://jason9075.github.io/squish-lab/**
+
+Learn the Material Point Method by squishing jelly, scooping snow and splashing water.
+An interactive 2D explicit MLS-MPM simulation that shows how particles and the background grid trade mass, momentum and stress.
 The page opens on **seven short lessons** (English / 繁體中文). Each sets up its own scene, shows only the controls it needs,
 and notices when you have done its task. Link to one with `#lesson-3`. The **Playground** tab has everything:
 you can step one phase at a time (P2G → Grid → G2P), inspect a single particle's B-spline weights and deformation gradient,
@@ -17,7 +20,7 @@ just build          # → dist/
 ```
 
 Pushing to `main` deploys to GitHub Pages via `.github/workflows/deploy.yml`.
-In the repo settings, set Pages → Source to **GitHub Actions**. If the repo is not named `mpm-vis`, change `base` in `vite.config.js`.
+In the repo settings, set Pages → Source to **GitHub Actions**. If the repo is not named `squish-lab`, change `base` in `vite.config.js`.
 
 | File | What it does |
 |---|---|

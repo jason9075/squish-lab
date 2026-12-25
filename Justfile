@@ -14,7 +14,7 @@ install:
 # Start Vite dev server on :8080 (auto-installs if node_modules is missing)
 dev:
   @[ -d node_modules ] || npm install --ignore-scripts
-  @echo "\033[36m[mpm-vis] Starting Vite dev server...\033[0m"
+  @echo "\033[36m[squish-lab] Starting Vite dev server...\033[0m"
   node --require ./scripts/fix-noexec.cjs ./node_modules/vite/bin/vite.js --port 8080
 
 # Production build → dist/
