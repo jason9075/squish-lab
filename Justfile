@@ -26,9 +26,9 @@ build:
 preview: build
   node --require ./scripts/fix-noexec.cjs ./node_modules/vite/bin/vite.js preview --port 8080
 
-# Headless sanity check of the MPM core (no browser needed)
+# Headless checks of the MPM core and the lessons (no browser needed)
 test:
-  node tests/sim.test.mjs
+  node --test tests/*.test.mjs
 
 # Remove build artifacts
 clean:

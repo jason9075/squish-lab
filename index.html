@@ -18,7 +18,7 @@
       <button id="btn-substep" type="button" title="Advance one full substep (S)">Substep</button>
       <button id="btn-phase" type="button" title="Advance one phase: P2G → Grid → G2P (P)">Phase ›</button>
       <button id="btn-reset" type="button" title="Reload the scene (R)">Reset</button>
-      <button id="open-math" class="icon-button" type="button" aria-haspopup="dialog" aria-controls="math-modal" aria-label="Explain the math" title="Explain the math">💡</button>
+      <button id="open-math" class="icon-button" type="button" aria-haspopup="dialog" aria-controls="math-modal" aria-label="Math reference" title="All the formulas in one place">💡</button>
     </div>
   </header>
 
@@ -35,17 +35,25 @@
     </section>
 
     <aside id="panel">
+      <div class="tabs" role="group" aria-label="Mode">
+        <button type="button" id="tab-lessons" aria-pressed="true">Lessons</button>
+        <button type="button" id="tab-playground" aria-pressed="false">Playground</button>
+        <button type="button" id="lesson-language" class="language" title="Switch language / 切換語言">Eng/中</button>
+      </div>
+
+      <section id="lesson-top" class="lesson"></section>
+
       <section class="group">
         <h2>Scene</h2>
-        <div class="row">
+        <div class="row" data-ctl="scene">
           <label for="scene">Preset</label>
           <select id="scene"></select>
         </div>
-        <div class="row">
+        <div class="row" data-ctl="obstacles">
           <label for="obstacles">Obstacles</label>
           <select id="obstacles"></select>
         </div>
-        <div class="row">
+        <div class="row" data-ctl="resolution">
           <label for="resolution">Grid</label>
           <select id="resolution">
             <option value="48">48 × 48</option>
@@ -57,7 +65,7 @@
 
       <section class="group">
         <h2>Mouse tool</h2>
-        <div class="segmented" role="radiogroup" aria-label="Mouse tool" id="tool" style="--cols: 4">
+        <div class="segmented" role="radiogroup" aria-label="Mouse tool" id="tool" data-ctl="tool" style="--cols: 4">
           <button type="button" data-value="brush" class="active" title="Soft force blob (1)">Brush</button>
           <button type="button" data-value="rod" title="Rigid rod (2)">Rod</button>
           <button type="button" data-value="spatula" title="Rigid spatula (3)">Spatula</button>
@@ -66,12 +74,12 @@
           <button type="button" data-value="spawn" title="Add material (6)">Spawn</button>
           <button type="button" data-value="inspect" title="Pick a particle (7)">Inspect</button>
         </div>
-        <div class="rotate-row" id="rotate-row">
+        <div class="rotate-row" id="rotate-row" data-ctl="tool">
           <button type="button" id="rot-ccw" title="Rotate counter-clockwise (Q)">⟲</button>
           <button type="button" id="rot-cw" title="Rotate clockwise (E)">⟳</button>
           <span class="hint">Left-drag to use · hold right-drag, wheel or Q / E to rotate</span>
         </div>
-        <div class="segmented" role="radiogroup" aria-label="Spawn material" id="spawn-mat">
+        <div class="segmented" role="radiogroup" aria-label="Spawn material" id="spawn-mat" data-ctl="spawn">
           <button type="button" data-value="0" class="active"><i class="sw sw-water"></i>Water</button>
           <button type="button" data-value="1"><i class="sw sw-jelly"></i>Jelly</button>
           <button type="button" data-value="2"><i class="sw sw-snow"></i>Snow</button>
@@ -80,7 +88,11 @@
 
       <section class="group">
         <h2>View</h2>
-        <div class="row">
+        <div class="segmented" role="radiogroup" aria-label="Look" id="look" data-ctl="look" style="--cols: 2">
+          <button type="button" data-value="particles" class="active" title="Every particle as a dot (V)">Particles</button>
+          <button type="button" data-value="realistic" title="Melt the particles into water, jelly and snow (V)">Realistic</button>
+        </div>
+        <div class="row" data-ctl="color-mode">
           <label for="color-mode">Color by</label>
           <select id="color-mode">
             <option value="material">Material</option>
@@ -89,7 +101,7 @@
             <option value="Jp">Plastic Jp (snow)</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" data-ctl="grid-view">
           <label for="grid-view">Grid view</label>
           <select id="grid-view">
             <option value="none">Hidden</option>
@@ -98,33 +110,37 @@
             <option value="cells">Cells</option>
           </select>
         </div>
-        <label class="check"><input type="checkbox" id="grid-lines" /> Grid lines</label>
-        <div id="legend"></div>
+        <label class="check" data-ctl="grid-lines"><input type="checkbox" id="grid-lines" /> Grid lines</label>
+        <div id="legend" data-ctl="color-mode"></div>
       </section>
 
       <section class="group">
         <h2>Physics</h2>
-        <div class="slider">
+        <div class="slider" data-ctl="p-E">
           <label for="p-E">Young's modulus E <output id="o-E"></output></label>
           <input type="range" id="p-E" min="0" max="100" step="1" value="35" />
         </div>
-        <div class="slider">
+        <div class="slider" data-ctl="p-nu">
           <label for="p-nu">Poisson's ratio ν <output id="o-nu"></output></label>
           <input type="range" id="p-nu" min="0" max="0.45" step="0.01" value="0.2" />
         </div>
-        <div class="slider">
+        <div class="slider" data-ctl="p-g">
           <label for="p-g">Gravity g <output id="o-g"></output></label>
           <input type="range" id="p-g" min="0" max="25" step="0.1" value="9.8" />
         </div>
-        <div class="slider">
+        <div class="slider" data-ctl="p-xi">
           <label for="p-xi">Snow hardening ξ <output id="o-xi"></output></label>
           <input type="range" id="p-xi" min="0" max="20" step="0.5" value="10" />
         </div>
-        <div class="slider">
-          <label for="p-mu">Collider friction μ <output id="o-mu"></output></label>
+        <div class="slider" data-ctl="p-mu">
+          <label for="p-mu" title="Coulomb friction against the walls, obstacles and utensils. Water slips along the walls.">Friction μ <output id="o-mu"></output></label>
           <input type="range" id="p-mu" min="0" max="1.5" step="0.05" value="0.4" />
         </div>
-        <div class="slider">
+        <div class="slider" data-ctl="p-dt">
+          <label for="p-dt" title="Multiplies the time step the page would choose. Too long a step makes the simulation blow up.">Time step Δt <output id="o-dt"></output></label>
+          <input type="range" id="p-dt" min="1" max="6" step="0.5" value="1" />
+        </div>
+        <div class="slider" data-ctl="p-speed">
           <label for="p-speed">Sim speed <output id="o-speed"></output></label>
           <input type="range" id="p-speed" min="0.1" max="2" step="0.05" value="1" />
         </div>
@@ -132,10 +148,13 @@
 
       <section class="group" id="inspector">
         <h2>Particle inspector</h2>
-        <div id="inspector-body" class="muted"><span>Pick the <b>Inspect</b> tool and click a particle.</span></div>
+        <div id="inspector-body" class="muted" data-ctl="inspector"><span>Pick the <b>Inspect</b> tool and click a particle.</span></div>
       </section>
 
-      <p class="keys">Keys: <kbd>Space</kbd> play · <kbd>S</kbd> substep · <kbd>P</kbd> phase · <kbd>R</kbd> reset · <kbd>G</kbd> grid lines · <kbd>1</kbd>–<kbd>7</kbd> tools · <kbd>Q</kbd> <kbd>E</kbd> or right-drag rotate</p>
+      <section id="lesson-more" class="lesson"></section>
+      <nav id="lesson-nav" aria-label="Lessons"></nav>
+
+      <p class="keys">Keys: <kbd>Space</kbd> play · <kbd>S</kbd> substep · <kbd>P</kbd> phase · <kbd>R</kbd> reset · <kbd>G</kbd> grid lines · <kbd>V</kbd> look · <kbd>1</kbd>–<kbd>7</kbd> tools · <kbd>Q</kbd> <kbd>E</kbd> or right-drag rotate</p>
     </aside>
   </main>
 
@@ -148,6 +167,7 @@
           <button id="close-math" class="modal-toggle" type="button" aria-label="Close">Close</button>
         </div>
       </div>
+      <nav id="math-nav" aria-label="Sections"></nav>
       <div id="math-content" class="modal-body"></div>
     </div>
   </div>

@@ -17,146 +17,179 @@ px += dt * nvx;  py += dt * nvy;           // advect`;
 
 export const modalCopy = {
   en: String.raw`
-    <h3>1. Particles own the material, the grid is scratch paper</h3>
-    <p>Every particle $p$ carries its own state: position $\mathbf{x}_p$, velocity $\mathbf{v}_p$, mass $m_p$,
-    rest volume $V_p^0$, the <b>deformation gradient</b> $\mathbf{F}_p$ (how the material around it has been stretched and rotated),
-    and the <b>affine velocity</b> $\mathbf{C}_p$ (how velocity varies across its neighbourhood).
-    The background grid holds nothing between substeps. It is rebuilt every substep, used to compute forces and resolve collisions,
-    then wiped. That is the core trick of MPM: Lagrangian particles for history, an Eulerian grid for the momentum equation.</p>
-
-    <p><b>Units.</b> The box is 20 cm wide (see the ruler above it). Internally, lengths are measured in box widths, so
-    $1\,\text{box/s} = 0.2\,\text{m/s}$ and real gravity becomes $g = 9.8 / 0.2 = 49\,\text{box/s}^2$. Time is in real seconds.
+    <h3>1. Particles and grid</h3>
+    <p>Each particle $p$ stores position $\mathbf{x}_p$, velocity $\mathbf{v}_p$, mass $m_p$, rest volume $V_p^0$,
+    the <b>deformation gradient</b> $\mathbf{F}_p$ (stretch and rotation of the material around it since the start),
+    and the <b>affine velocity</b> $\mathbf{C}_p$ (the velocity gradient around it).</p>
+    <p>The background grid stores nothing between substeps. Each substep fills it from the particles, uses it to apply forces and collisions,
+    and clears it. Material history lives on the particles (Lagrangian); the momentum equation is solved on the grid (Eulerian).</p>
+    <p><b>Units.</b> The box is 20 cm wide. Internally, lengths are in box widths, so $1\,\text{box/s} = 0.2\,\text{m/s}$
+    and gravity is $g = 9.8 / 0.2 = 49\,\text{box/s}^2$. Time is in seconds.
     The page shows physical units; the formulas below use box units with $\Delta x = 1/n$.</p>
 
-    <h3>2. Who talks to whom: quadratic B-spline weights</h3>
+    <h3>2. Quadratic B-spline weights</h3>
     <p>A particle exchanges data with the $3\times3$ grid nodes around it. The weight is a product of 1-D quadratic B-splines:</p>
     $$N(x)=\begin{cases}\tfrac34-|x|^2 & |x|<\tfrac12\\[2pt] \tfrac12\left(\tfrac32-|x|\right)^2 & \tfrac12\le|x|<\tfrac32\\[2pt] 0&\text{otherwise}\end{cases}
     \qquad w_{ip}=N\!\left(\tfrac{x_p-x_i}{\Delta x}\right)N\!\left(\tfrac{y_p-y_i}{\Delta x}\right)$$
-    <p>The weights always sum to 1 (partition of unity). Use the <b>Inspect</b> tool to see a particle's nine weights live.</p>
+    <p>The nine weights sum to 1. The <b>Inspect</b> tool shows them for one particle.</p>
 
-    <h3>3. One substep = three phases</h3>
-    <p><b>P2G (particle → grid).</b> First update the deformation $\mathbf{F}_p \leftarrow (\mathbf{I}+\Delta t\,\mathbf{C}_p)\mathbf{F}_p$
-    and evaluate the stress. Then scatter mass and momentum. MLS-MPM folds the internal force and the APIC term into one matrix:</p>
+    <h3>3. The three phases of a substep</h3>
+    <p><b>P2G (particle → grid).</b> Update $\mathbf{F}_p \leftarrow (\mathbf{I}+\Delta t\,\mathbf{C}_p)\mathbf{F}_p$,
+    compute the stress, and scatter mass and momentum to the grid. MLS-MPM combines the internal force and the APIC term in one matrix $\mathbf{A}_p$:</p>
     $$m_i=\sum_p w_{ip}m_p,\qquad
       (m\mathbf{v})_i=\sum_p w_{ip}\Big[m_p\mathbf{v}_p+\underbrace{\Big(m_p\mathbf{C}_p-\tfrac{4\Delta t\,V_p^0}{\Delta x^2}\,\mathbf{P}(\mathbf{F}_p)\mathbf{F}_p^{\mathsf T}\Big)}_{\mathbf{A}_p}(\mathbf{x}_i-\mathbf{x}_p)\Big]$$
-    <p><b>Grid update.</b> Turn momentum into velocity and add external forces. Then enforce the walls by removing velocity that points into them:</p>
+    <p><b>Grid update.</b> Divide momentum by mass, add gravity and the mouse force, and remove any velocity component pointing into a wall:</p>
     $$\mathbf{v}_i=\frac{(m\mathbf{v})_i}{m_i}+\Delta t\,\mathbf{g},\qquad \mathbf{v}_i\cdot\mathbf{n}_{\text{wall}}\le 0$$
-    <p><b>G2P (grid → particle).</b> Gather the new velocity and its local gradient back, then move the particle:</p>
+    <p>Wall friction is Coulomb friction: the tangential speed is reduced by $\mu$ times the normal speed that was removed, so a block sliding on the floor decelerates at $\mu g$.
+    Water has no wall friction. A real water boundary layer is much thinner than one cell, so it cannot be resolved here.</p>
+    <p><b>G2P (grid → particle).</b> Interpolate the new velocity and its gradient back to the particle, then move it:</p>
     $$\mathbf{v}_p=\sum_i w_{ip}\mathbf{v}_i,\qquad
       \mathbf{C}_p=\frac{4}{\Delta x^2}\sum_i w_{ip}\,\mathbf{v}_i(\mathbf{x}_i-\mathbf{x}_p)^{\mathsf T},\qquad
       \mathbf{x}_p\mathrel{+}=\Delta t\,\mathbf{v}_p$$
     <pre><code class="language-js">${g2pCode}</code></pre>
-    <p>Press <b>Phase ›</b> to stop between these phases. Set <b>Grid view</b> to <b>Velocity</b> to see the grid after each one.</p>
+    <p><b>Phase ›</b> advances one phase at a time. With <b>Grid view</b> set to <b>Velocity</b>, the arrows show the grid after each phase.</p>
 
-    <h3>4. Where the three materials come from</h3>
-    <p>All three share the <b>fixed-corotated</b> elastic model. Write the SVD $\mathbf{F}=\mathbf{U}\boldsymbol\Sigma\mathbf{V}^{\mathsf T}$ and its rotation $\mathbf{R}=\mathbf{U}\mathbf{V}^{\mathsf T}$:</p>
+    <h3>4. Material models</h3>
+    <p>All three materials use the <b>fixed-corotated</b> elastic model. With the SVD $\mathbf{F}=\mathbf{U}\boldsymbol\Sigma\mathbf{V}^{\mathsf T}$ and rotation $\mathbf{R}=\mathbf{U}\mathbf{V}^{\mathsf T}$:</p>
     $$\mathbf{P}\mathbf{F}^{\mathsf T}=2\mu(\mathbf{F}-\mathbf{R})\mathbf{F}^{\mathsf T}+\lambda J(J-1)\mathbf{I},\qquad
       \mu=\frac{E}{2(1+\nu)},\;\lambda=\frac{E\nu}{(1+\nu)(1-2\nu)},\; J=\det\mathbf{F}$$
     <ul>
-      <li><b>Water:</b> $\mu=0$, so it resists only volume change. $\mathbf{F}$ is reset to $\sqrt{J}\,\mathbf{I}$, which throws away shape and keeps volume.</li>
-      <li><b>Jelly:</b> pure elasticity with softer moduli ($0.3\mu$, $0.3\lambda$). It always springs back.</li>
-      <li><b>Snow:</b> the singular values are clamped to $[1-\theta_c,\,1+\theta_s]$. Deformation beyond that becomes permanent (plastic) and is tracked as $J_p$.
-          Compressed snow then hardens: $h=e^{\xi(1-J_p)}$ multiplies $\mu$ and $\lambda$. Try $\xi=0$ and watch it turn to slush.</li>
+      <li><b>Water:</b> $\mu=0$, so only volume change produces stress. $\mathbf{F}$ is reset to $\sqrt{J}\,\mathbf{I}$ every step, keeping the volume and discarding the shape.</li>
+      <li><b>Jelly:</b> elastic only, with $\mu$ and $\lambda$ scaled by 0.3. It returns to its rest shape.</li>
+      <li><b>Snow:</b> the singular values of $\mathbf{F}$ are clamped to $[1-\theta_c,\,1+\theta_s]$. Deformation beyond the clamp becomes plastic and is accumulated in $J_p$.
+          Compressed snow gets stiffer: $\mu$ and $\lambda$ are multiplied by $h=e^{\xi(1-J_p)}$. With $\xi=0$ there is no hardening and snow flows like wet sand.</li>
     </ul>
 
-    <h3>5. Why the time step is so small</h3>
-    <p>This is <b>explicit</b> integration. Information may not cross more than about one cell per step, and elastic waves travel at $c\sim\sqrt{E/\rho}$. So
+    <h3>5. Time step</h3>
+    <p>The integration is <b>explicit</b>, so a step must be short enough that an elastic wave, with speed $c\sim\sqrt{E/\rho}$, crosses less than about one cell:</p>
     $$\Delta t \lesssim \frac{\Delta x}{\sqrt{E/\rho}}$$
-    This page uses $\Delta t = 10^{-4}\cdot\frac{128}{n}\cdot\min\!\big(1,\sqrt{1000/E}\big)$. Raise $E$ or refine the grid and watch <b>substeps/frame</b> climb.
-    Implicit MPM solvers (such as Newton's <code>SolverImplicitMPM</code>) solve a global system every step instead. That lets them take large steps with very stiff materials, at a much higher cost per step.</p>
+    <p>This page uses $\Delta t = 10^{-4}\cdot\frac{128}{n}\cdot\min\!\big(1,\sqrt{1000/E}\big)$. A larger $E$ or a finer grid increases <b>substeps/frame</b>.
+    The <b>Time step</b> slider multiplies this $\Delta t$. The page stops the simulation when it blows up.
+    Implicit MPM solvers, such as Newton's <code>SolverImplicitMPM</code>, solve a global system each step. They stay stable with large steps and stiff materials, but each step costs much more.</p>
 
-    <h3>6. Obstacles and utensils: collisions happen on the grid</h3>
-    <p>Every obstacle and utensil is a <b>signed distance field</b> $\phi(\mathbf{x})$: negative inside, positive outside, with normal $\mathbf{n}=\nabla\phi$.
-    Nothing touches the particles directly. During the grid update, each node with $\phi(\mathbf{x}_i)<\tfrac12\Delta x$ is corrected against the body's velocity.
-    The body is rigid, so that velocity is $\mathbf{v}_b=\mathbf{v}_{\text{lin}}+\omega\times(\mathbf{x}_i-\mathbf{c})$, and for static obstacles $\mathbf{v}_b=\mathbf{0}$:</p>
+    <h3>6. Collisions with obstacles and utensils</h3>
+    <p>Obstacles and utensils are <b>signed distance fields</b> $\phi(\mathbf{x})$: negative inside, positive outside, with normal $\mathbf{n}=\nabla\phi$.
+    In the grid update, every node with $\phi(\mathbf{x}_i)<\tfrac12\Delta x$ is corrected against the body velocity at that node,
+    $\mathbf{v}_b=\mathbf{v}_{\text{lin}}+\omega\times(\mathbf{x}_i-\mathbf{c})$ ($\mathbf{v}_b=\mathbf{0}$ for static obstacles):</p>
     $$\mathbf{v}_r=\mathbf{v}_i-\mathbf{v}_b,\quad v_n=\mathbf{v}_r\cdot\mathbf{n},\quad
       \text{if } v_n<0:\;\; \mathbf{v}_t=\mathbf{v}_r-v_n\mathbf{n},\;\;
       \mathbf{v}_r\leftarrow\max\!\Big(0,\,1+\mu\frac{v_n}{\lVert\mathbf{v}_t\rVert}\Big)\mathbf{v}_t$$
     $$\mathbf{v}_i\leftarrow\mathbf{v}_b+\mathbf{v}_r$$
-    <p>That is, material may slide or separate, but it cannot approach the surface, and friction $\mu$ eats into the sliding speed.
-    G2P then carries the corrected grid velocity back to the particles, so a spoon lifts snow only because the grid nodes under it move with the spoon.
-    Each rendered frame, the utensil pose is interpolated across the substeps. A fast swipe therefore cannot jump over thin material.</p>
+    <p>Material can slide along the surface or move away from it, but not into it, and friction reduces the sliding speed.
+    G2P passes the corrected velocity to the particles. A spoon lifts snow because the grid nodes under it move with the spoon.
+    The utensil's position and angle are interpolated across the substeps of each frame, so a fast motion does not skip over thin material.</p>
 
     <h3>7. Things to try</h3>
     <ol>
-      <li>Step one phase at a time with grid velocity on. After P2G the arrows show raw $(m\mathbf{v})_i/m_i$. After the grid update, gravity has bent them and the walls have clipped them.</li>
-      <li>Color by $J$ in <b>Dam break</b>. The water at the bottom is slightly compressed, and that pressure is what holds the column up.</li>
-      <li>Color by $J_p$ in <b>Snowball impact</b> to see where the snow was packed.</li>
-      <li>Inspect a jelly particle while pushing it with the brush. The gold ellipse is $\mathbf{F}$ acting on a small circle.</li>
-      <li>Load <b>Snow mound</b>, pick the <b>Spoon</b>, dig in, tilt with the wheel, and lift. Set $\mu=0$ and the snow slides out more easily.</li>
-      <li>Set <b>Grid view</b> to <b>Cells</b>. Each square is one grid cell, colored by the material with the most particles in it and filled more as the count approaches 4, the number a cell holds at rest. It is the 2-D version of a voxel map. The grid itself stores nothing between substeps; the cells are recounted from the particles every frame. The physics does not use these counts: P2G spreads each particle over a $3\times3$ stencil of nodes, so the grid feels material about one cell beyond the colored squares.</li>
+      <li>Turn on grid velocity and step one phase at a time. After P2G the arrows show $(m\mathbf{v})_i/m_i$. After the grid update they include gravity, and components into the walls are removed.</li>
+      <li>Color by $J$ in <b>Dam break</b>. The water at the bottom is slightly compressed; that pressure supports the column.</li>
+      <li>Color by $J_p$ in <b>Snowball impact</b> to see where the snow was compacted.</li>
+      <li>Inspect a jelly particle and push it with the brush. The gold ellipse is a small circle mapped through $\mathbf{F}$.</li>
+      <li>Load <b>Snow mound</b>, pick the <b>Spoon</b>, dig in, tilt it with the wheel, and lift. With $\mu=0$ the snow slides off more easily.</li>
+      <li>Set <b>Grid view</b> to <b>Cells</b>. Each square is a grid cell, colored by the material with the most particles in it. Opacity increases with the particle count up to 4, the count of a cell at rest.
+          The counts are recomputed from the particles every frame and are not used by the simulation. P2G spreads each particle over $3\times3$ nodes, so the grid receives mass about one cell beyond the colored squares.</li>
     </ol>
+
+    <h3>8. Realistic look</h3>
+    <p><b>Realistic</b> (key <b>V</b>) changes only the rendering. It takes two GPU passes.</p>
+    <p><b>Pass 1.</b> Each particle adds a smooth kernel to an offscreen image, one color channel per material:</p>
+    $$\rho_m(\mathbf{x})=\sum_{p\in m} W\!\left(\frac{|\mathbf{x}-\mathbf{x}_p|}{h}\right),\qquad W(r)=\frac{\Delta x^2}{\pi h^2}\,(1-r^2)^3,\quad h=1.25\,\Delta x$$
+    <p>This is the same kind of transfer as P2G, with pixels in place of grid nodes. The normalization gives $\rho\approx1$ inside the material.</p>
+    <p><b>Pass 2.</b> Pixels where $\rho_{\text{water}}+\rho_{\text{jelly}}+\rho_{\text{snow}}$ exceeds a threshold are drawn as material, so the surface is a level set of $\rho$.
+    $-\nabla\rho$ is used as the surface normal for lighting. The largest channel selects the shading:</p>
+    <ul>
+      <li><b>Water:</b> darker with depth, a lighter rim, specular highlights, and white foam where particles move faster than about 0.7 m/s.</li>
+      <li><b>Jelly:</b> dark edge, light center, and a broad specular highlight.</li>
+      <li><b>Snow:</b> matte. Compacted snow ($J_p&lt;1$) is whiter. Small grains are drawn at a subset of the particles so the motion stays visible.</li>
+    </ul>
+    <p>Color modes and the inspector apply only to the <b>Particles</b> look.</p>
   `,
 
   zhTW: String.raw`
-    <h3>1. 粒子才是材料，網格只是草稿紙</h3>
-    <p>每顆粒子 $p$ 自己帶著狀態：位置 $\mathbf{x}_p$、速度 $\mathbf{v}_p$、質量 $m_p$、初始體積 $V_p^0$，
-    還有<b>形變梯度</b> $\mathbf{F}_p$（周圍材料被拉伸、旋轉了多少），以及<b>仿射速度</b> $\mathbf{C}_p$（速度在它附近怎麼變化）。
-    背景網格在子步驟之間不保存任何東西。它每個子步驟重建一次，拿來算力和處理碰撞，用完就清掉。
-    這就是 MPM 的核心：用拉格朗日粒子記住歷史，用歐拉網格解動量方程。</p>
+    <h3>1. 粒子與網格</h3>
+    <p>每顆粒子 $p$ 儲存位置 $\mathbf{x}_p$、速度 $\mathbf{v}_p$、質量 $m_p$、初始體積 $V_p^0$、
+    <b>形變梯度</b> $\mathbf{F}_p$（從一開始到現在，周圍材料的拉伸和旋轉），以及<b>仿射速度</b> $\mathbf{C}_p$（周圍的速度梯度）。</p>
+    <p>背景網格在子步驟之間不儲存資料。每個子步驟先從粒子填入網格，在網格上計算力和碰撞，然後清空。
+    材料的歷史記錄在粒子上（拉格朗日描述），動量方程在網格上求解（歐拉描述）。</p>
+    <p><b>單位。</b>方框寬 20 cm。程式內部以方框寬度為長度單位，所以 $1\,\text{box/s} = 0.2\,\text{m/s}$，
+    重力為 $g = 9.8 / 0.2 = 49\,\text{box/s}^2$；時間單位是秒。
+    頁面顯示物理單位，下面的公式使用方框單位，$\Delta x = 1/n$。</p>
 
-    <p><b>單位。</b>模擬方框寬 20 cm（見方框上方的比例尺）。程式內部的長度以「方框寬度」為單位，
-    所以 $1\,\text{box/s} = 0.2\,\text{m/s}$，真實重力換算成 $g = 9.8 / 0.2 = 49\,\text{box/s}^2$；時間單位就是真實的秒。
-    頁面上顯示的是物理單位；下面的公式則用方框單位，$\Delta x = 1/n$。</p>
-
-    <h3>2. 誰跟誰交換資料：二次 B-spline 權重</h3>
-    <p>每顆粒子只跟周圍 $3\times3$ 個網格節點交換資料。權重是兩個一維二次 B-spline 的乘積：</p>
+    <h3>2. 二次 B-spline 權重</h3>
+    <p>每顆粒子與周圍 $3\times3$ 個網格節點交換資料，權重是兩個一維二次 B-spline 的乘積：</p>
     $$N(x)=\begin{cases}\tfrac34-|x|^2 & |x|<\tfrac12\\[2pt] \tfrac12\left(\tfrac32-|x|\right)^2 & \tfrac12\le|x|<\tfrac32\\[2pt] 0&\text{其他}\end{cases}
     \qquad w_{ip}=N\!\left(\tfrac{x_p-x_i}{\Delta x}\right)N\!\left(\tfrac{y_p-y_i}{\Delta x}\right)$$
-    <p>九個權重加起來永遠等於 1（partition of unity）。用 <b>Inspect</b> 工具點一顆粒子，可以即時看到它的九個權重。</p>
+    <p>九個權重的和為 1。<b>Inspect</b> 工具可以顯示單一粒子的九個權重。</p>
 
-    <h3>3. 一個子步驟分三個階段</h3>
-    <p><b>P2G（粒子 → 網格）。</b>先更新形變 $\mathbf{F}_p \leftarrow (\mathbf{I}+\Delta t\,\mathbf{C}_p)\mathbf{F}_p$ 並算出應力，再把質量和動量散到網格上。
-    MLS-MPM 把內力和 APIC 項合併成同一個矩陣 $\mathbf{A}_p$：</p>
+    <h3>3. 子步驟的三個階段</h3>
+    <p><b>P2G（粒子 → 網格）。</b>更新形變 $\mathbf{F}_p \leftarrow (\mathbf{I}+\Delta t\,\mathbf{C}_p)\mathbf{F}_p$，計算應力，再把質量和動量分配到網格。
+    MLS-MPM 把內力和 APIC 項合併為一個矩陣 $\mathbf{A}_p$：</p>
     $$m_i=\sum_p w_{ip}m_p,\qquad
       (m\mathbf{v})_i=\sum_p w_{ip}\Big[m_p\mathbf{v}_p+\underbrace{\Big(m_p\mathbf{C}_p-\tfrac{4\Delta t\,V_p^0}{\Delta x^2}\,\mathbf{P}(\mathbf{F}_p)\mathbf{F}_p^{\mathsf T}\Big)}_{\mathbf{A}_p}(\mathbf{x}_i-\mathbf{x}_p)\Big]$$
-    <p><b>網格更新。</b>把動量除以質量得到速度，加上重力和滑鼠的力，再把指向牆內的速度分量拿掉，這就是邊界條件：</p>
+    <p><b>網格更新。</b>動量除以質量得到速度，加上重力和滑鼠的力，再移除朝向牆內的速度分量：</p>
     $$\mathbf{v}_i=\frac{(m\mathbf{v})_i}{m_i}+\Delta t\,\mathbf{g},\qquad \mathbf{v}_i\cdot\mathbf{n}_{\text{wall}}\le 0$$
-    <p><b>G2P（網格 → 粒子）。</b>把新的速度和局部速度梯度收回粒子，再移動粒子：</p>
+    <p>牆的摩擦採用庫倫摩擦：切向速度減少「被移除的法向速度 × $\mu$」，所以在地板上滑動的方塊以 $\mu g$ 減速。
+    水沒有牆摩擦。真實水的邊界層遠比一個格子薄，這個解析度無法表示。</p>
+    <p><b>G2P（網格 → 粒子）。</b>把新的速度和速度梯度內插回粒子，再移動粒子：</p>
     $$\mathbf{v}_p=\sum_i w_{ip}\mathbf{v}_i,\qquad
       \mathbf{C}_p=\frac{4}{\Delta x^2}\sum_i w_{ip}\,\mathbf{v}_i(\mathbf{x}_i-\mathbf{x}_p)^{\mathsf T},\qquad
       \mathbf{x}_p\mathrel{+}=\Delta t\,\mathbf{v}_p$$
     <pre><code class="language-js">${g2pCode}</code></pre>
-    <p>按 <b>Phase ›</b> 可以停在三個階段之間；把 <b>Grid view</b> 設成 <b>Velocity</b>，就能看到每個階段後網格的樣子。</p>
+    <p><b>Phase ›</b> 一次執行一個階段。把 <b>Grid view</b> 設為 <b>Velocity</b>，箭頭會顯示每個階段後的網格速度。</p>
 
-    <h3>4. 三種材料怎麼來</h3>
-    <p>三種材料都用 <b>fixed-corotated</b> 彈性模型。對 $\mathbf{F}$ 做 SVD：$\mathbf{F}=\mathbf{U}\boldsymbol\Sigma\mathbf{V}^{\mathsf T}$，旋轉部分是 $\mathbf{R}=\mathbf{U}\mathbf{V}^{\mathsf T}$：</p>
+    <h3>4. 材料模型</h3>
+    <p>三種材料都使用 <b>fixed-corotated</b> 彈性模型。對 $\mathbf{F}$ 做 SVD：$\mathbf{F}=\mathbf{U}\boldsymbol\Sigma\mathbf{V}^{\mathsf T}$，旋轉部分為 $\mathbf{R}=\mathbf{U}\mathbf{V}^{\mathsf T}$：</p>
     $$\mathbf{P}\mathbf{F}^{\mathsf T}=2\mu(\mathbf{F}-\mathbf{R})\mathbf{F}^{\mathsf T}+\lambda J(J-1)\mathbf{I},\qquad
       \mu=\frac{E}{2(1+\nu)},\;\lambda=\frac{E\nu}{(1+\nu)(1-2\nu)},\; J=\det\mathbf{F}$$
     <ul>
-      <li><b>水：</b>$\mu=0$，只抵抗體積變化。$\mathbf{F}$ 每步重設成 $\sqrt{J}\,\mathbf{I}$，形狀資訊丟掉，只留體積。</li>
-      <li><b>果凍：</b>純彈性，模數比較軟（$0.3\mu$、$0.3\lambda$），變形後一定會彈回來。</li>
-      <li><b>雪：</b>奇異值被夾在 $[1-\theta_c,\,1+\theta_s]$ 之間，超出的變形變成永久的塑性變形，累積在 $J_p$。
-          被壓實的雪會硬化：$h=e^{\xi(1-J_p)}$ 會乘到 $\mu$、$\lambda$ 上。把 $\xi$ 調到 0，雪就會變成爛泥。</li>
+      <li><b>水：</b>$\mu=0$，只有體積變化會產生應力。$\mathbf{F}$ 每一步重設為 $\sqrt{J}\,\mathbf{I}$，保留體積、捨棄形狀。</li>
+      <li><b>果凍：</b>只有彈性，$\mu$ 和 $\lambda$ 乘上 0.3。變形後會回到原本的形狀。</li>
+      <li><b>雪：</b>$\mathbf{F}$ 的奇異值限制在 $[1-\theta_c,\,1+\theta_s]$ 之間，超出的部分成為塑性變形，累積在 $J_p$。
+          被壓縮的雪會變硬：$\mu$ 和 $\lambda$ 乘上 $h=e^{\xi(1-J_p)}$。$\xi=0$ 時沒有硬化，雪會像濕沙一樣流動。</li>
     </ul>
 
-    <h3>5. 為什麼時間步長這麼小</h3>
-    <p>這裡用的是<b>顯式</b>積分。每一步資訊最多只能傳大約一格，而彈性波速約為 $c\sim\sqrt{E/\rho}$，所以
+    <h3>5. 時間步長</h3>
+    <p>這裡使用<b>顯式</b>積分，每一步必須夠短，讓彈性波（波速 $c\sim\sqrt{E/\rho}$）走不到一個格子：</p>
     $$\Delta t \lesssim \frac{\Delta x}{\sqrt{E/\rho}}$$
-    本頁用 $\Delta t = 10^{-4}\cdot\frac{128}{n}\cdot\min\!\big(1,\sqrt{1000/E}\big)$。把 $E$ 拉高或把網格加密，<b>substeps/frame</b> 就會往上跳。
-    隱式 MPM（例如 Newton 的 <code>SolverImplicitMPM</code>，也就是冰淇淋專案用的那個）每一步解一個全域系統。
-    它對時間步長無條件穩定，能用大步長模擬很硬的材料，例如冰淇淋，代價是每一步都貴很多。</p>
+    <p>本頁使用 $\Delta t = 10^{-4}\cdot\frac{128}{n}\cdot\min\!\big(1,\sqrt{1000/E}\big)$。$E$ 越大或網格越細，<b>substeps/frame</b> 越多。
+    <b>Time step</b> 滑桿會把這個 $\Delta t$ 乘上倍數；模擬爆炸時，頁面會自動停下來。
+    隱式 MPM（例如 Newton 的 <code>SolverImplicitMPM</code>）每一步求解一個全域方程組，可以用大步長模擬很硬的材料而保持穩定，但每一步的計算量大得多。</p>
 
-    <h3>6. 障礙物與餐具：碰撞發生在網格上</h3>
-    <p>每個障礙物和餐具都是一個<b>有號距離場</b> $\phi(\mathbf{x})$：內部為負、外部為正，法向量是 $\mathbf{n}=\nabla\phi$。
-    它們不直接碰粒子。網格更新時，凡是 $\phi(\mathbf{x}_i)<\tfrac12\Delta x$ 的節點，都會依剛體在該點的速度修正。
-    剛體在該點的速度是 $\mathbf{v}_b=\mathbf{v}_{\text{lin}}+\omega\times(\mathbf{x}_i-\mathbf{c})$；靜止障礙物的 $\mathbf{v}_b=\mathbf{0}$：</p>
+    <h3>6. 障礙物與餐具的碰撞</h3>
+    <p>障礙物和餐具以<b>有號距離場</b> $\phi(\mathbf{x})$ 表示：內部為負、外部為正，法向量 $\mathbf{n}=\nabla\phi$。
+    網格更新時，$\phi(\mathbf{x}_i)<\tfrac12\Delta x$ 的節點會依該點的剛體速度修正，
+    $\mathbf{v}_b=\mathbf{v}_{\text{lin}}+\omega\times(\mathbf{x}_i-\mathbf{c})$（靜止障礙物 $\mathbf{v}_b=\mathbf{0}$）：</p>
     $$\mathbf{v}_r=\mathbf{v}_i-\mathbf{v}_b,\quad v_n=\mathbf{v}_r\cdot\mathbf{n},\quad
       \text{若 } v_n<0:\;\; \mathbf{v}_t=\mathbf{v}_r-v_n\mathbf{n},\;\;
       \mathbf{v}_r\leftarrow\max\!\Big(0,\,1+\mu\frac{v_n}{\lVert\mathbf{v}_t\rVert}\Big)\mathbf{v}_t$$
     $$\mathbf{v}_i\leftarrow\mathbf{v}_b+\mathbf{v}_r$$
-    <p>意思是：材料可以沿表面滑動或離開，但不能往表面裡面跑；摩擦係數 $\mu$ 會削減滑動的速度。
-    接著 G2P 把修正後的網格速度帶回粒子。所以湯匙能撈起雪，是因為湯匙底下的網格節點跟著湯匙一起動。
-    每一幀裡，餐具的位置和角度會在子步驟之間內插，所以就算快速揮動，也不會直接跳過薄薄的材料。</p>
+    <p>材料可以沿表面滑動或離開表面，但不能進入表面；摩擦會降低滑動速度。
+    G2P 再把修正後的速度傳回粒子。湯匙能把雪撈起來，是因為湯匙下方的網格節點跟著湯匙移動。
+    每一幀中，餐具的位置和角度在各子步驟之間內插，快速移動時也不會跳過薄層材料。</p>
 
-    <h3>7. 動手試試</h3>
+    <h3>7. 可以嘗試的操作</h3>
     <ol>
-      <li>打開網格速度，一個階段一個階段往前按。P2G 之後，箭頭是原始的 $(m\mathbf{v})_i/m_i$。網格更新之後，箭頭被重力往下拉，碰到牆的分量也被切掉了。</li>
-      <li>在 <b>Dam break</b> 用 $J$ 上色。底部的水被輕微壓縮，正是這個壓力撐住了整根水柱。</li>
-      <li>在 <b>Snowball impact</b> 用 $J_p$ 上色，看雪球撞擊後哪裡被壓實了。</li>
-      <li>Inspect 一顆果凍粒子，再用 Brush 推它。金色橢圓就是 $\mathbf{F}$ 作用在一個小圓上的結果。</li>
-      <li>載入 <b>Snow mound</b>，選 <b>Spoon</b>，挖進雪裡，用滾輪把湯匙轉一下再往上提。把 $\mu$ 調到 0，雪就比較容易從湯匙滑出去。</li>
-      <li>把 <b>Grid view</b> 設成 <b>Cells</b>。每個方塊是一個網格格子，顏色是格子裡粒子最多的那種材料；粒子數越接近 4（靜止時一格大約 4 顆），方塊就越不透明。這就是 2D 版的 voxel 圖。網格本身在子步驟之間不存任何東西，這些格子是每一幀從粒子重新數出來的。物理計算也不用這個計數：P2G 會把每顆粒子分到周圍 $3\times3$ 個節點，所以網格「感受到」材料的範圍比上色的方塊再多出大約一格。</li>
+      <li>打開網格速度，一次執行一個階段。P2G 之後箭頭顯示 $(m\mathbf{v})_i/m_i$；網格更新之後加入了重力，朝向牆內的分量也被移除。</li>
+      <li>在 <b>Dam break</b> 以 $J$ 上色。底部的水略微被壓縮，這個壓力支撐著水柱。</li>
+      <li>在 <b>Snowball impact</b> 以 $J_p$ 上色，觀察雪被壓實的位置。</li>
+      <li>用 Inspect 選一顆果凍粒子，再用 Brush 推它。金色橢圓是一個小圓經過 $\mathbf{F}$ 變換後的形狀。</li>
+      <li>載入 <b>Snow mound</b>，選 <b>Spoon</b>，挖進雪裡，用滾輪調整角度後往上提。$\mu=0$ 時雪比較容易滑出湯匙。</li>
+      <li>把 <b>Grid view</b> 設為 <b>Cells</b>。每個方塊是一個格子，顏色是格子內粒子最多的材料，不透明度隨粒子數增加，到 4 顆（靜止時一格的粒子數）為止。
+          這些計數每一幀從粒子重新計算，模擬本身不使用。P2G 會把粒子分配到 $3\times3$ 個節點，所以網格上有質量的範圍比有顏色的方塊大約多一格。</li>
     </ol>
+
+    <h3>8. 寫實外觀</h3>
+    <p><b>Realistic</b>（按鍵 <b>V</b>）只改變繪製方式，模擬不變。繪製分兩個 GPU 步驟。</p>
+    <p><b>第一步。</b>每顆粒子在一張離屏影像上加上一個平滑的核函數，三種材料各用一個顏色通道：</p>
+    $$\rho_m(\mathbf{x})=\sum_{p\in m} W\!\left(\frac{|\mathbf{x}-\mathbf{x}_p|}{h}\right),\qquad W(r)=\frac{\Delta x^2}{\pi h^2}\,(1-r^2)^3,\quad h=1.25\,\Delta x$$
+    <p>這與 P2G 是同一類轉換，只是目標從網格節點換成像素。前面的係數使材料內部 $\rho\approx1$。</p>
+    <p><b>第二步。</b>$\rho_{\text{water}}+\rho_{\text{jelly}}+\rho_{\text{snow}}$ 超過門檻的像素畫成材料，所以表面是 $\rho$ 的等值線。
+    以 $-\nabla\rho$ 作為表面法向量計算光照，數值最大的通道決定材料的著色：</p>
+    <ul>
+      <li><b>水：</b>越深越暗，邊緣較亮，有鏡面反光；粒子速度超過約 0.7 m/s 的地方顯示白色泡沫。</li>
+      <li><b>果凍：</b>邊緣深、中心淺，有一塊較大的鏡面反光。</li>
+      <li><b>雪：</b>霧面。被壓實的雪（$J_p&lt;1$）較白。部分粒子位置畫上小顆粒，讓雪的移動看得出來。</li>
+    </ul>
+    <p>上色模式和粒子檢視器只在 <b>Particles</b> 外觀下有作用。</p>
   `,
 };

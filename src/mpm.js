@@ -72,6 +72,9 @@ function boundingRadius(shapes) {
   return r;
 }
 
+// Reduce a sliding speed v by dv toward zero (Coulomb friction never reverses the motion).
+const slide = (v, dv) => (v > 0 ? Math.max(0, v - dv) : Math.min(0, v + dv));
+
 export class MPM {
   constructor({ n = 96, capacity = 40000 } = {}) {
     this.capacity = capacity;
@@ -95,8 +98,9 @@ export class MPM {
     this.thetaC = 2.5e-2;   // snow critical compression
     this.thetaS = 4.5e-3;   // snow critical stretch
     this.frameTime = 2e-3;  // simulated seconds per rendered frame
+    this.dtScale = 1;       // multiplies the safe time step; above ~4 the simulation blows up
 
-    this.friction = 0.4;    // Coulomb friction against obstacles and tools
+    this.friction = 0.4;    // Coulomb friction against walls, obstacles and tools (water slips along walls)
 
     this.mouse = { active: false, x: 0, y: 0, vx: 0, vy: 0, radius: 0.06 };
     this.obstacles = [];
@@ -179,6 +183,7 @@ export class MPM {
     this.gm = new Float64Array(N);
     this.gvx = new Float64Array(N);
     this.gvy = new Float64Array(N);
+    this.gmw = new Float64Array(N); // water's share of each node's mass, for friction
     this.bakeObstacles();
     this.clear();
     this.updateDt();
@@ -188,14 +193,14 @@ export class MPM {
     this.count = 0;
     this.phase = 0;
     this.gridHasVelocity = true;
-    this.gm.fill(0); this.gvx.fill(0); this.gvy.fill(0);
+    this.gm.fill(0); this.gvx.fill(0); this.gvy.fill(0); this.gmw.fill(0);
     this.time = 0;
   }
 
   // Explicit integration: dt must resolve the elastic wave crossing one cell.
   updateDt() {
     const base = 1e-4 * 128 / this.n;
-    this.dt = base * Math.min(1, Math.sqrt(1000 / this.E));
+    this.dt = this.dtScale * base * Math.min(1, Math.sqrt(1000 / this.E));
   }
 
   substepsPerFrame() {
@@ -288,8 +293,8 @@ export class MPM {
 
   // Phase 1: update F, apply the constitutive model, scatter mass + momentum (+ stress force).
   p2g() {
-    const { n, dx, invDx, dt, pVol, pMass, gm, gvx, gvy } = this;
-    gm.fill(0); gvx.fill(0); gvy.fill(0);
+    const { n, dx, invDx, dt, pVol, pMass, gm, gvx, gvy, gmw } = this;
+    gm.fill(0); gvx.fill(0); gvy.fill(0); gmw.fill(0);
     const mu0 = this.E / (2 * (1 + this.nu));
     const la0 = this.E * this.nu / ((1 + this.nu) * (1 - 2 * this.nu));
     const kStress = -dt * pVol * 4 * invDx * invDx;
@@ -357,6 +362,7 @@ export class MPM {
       const wx0 = 0.5 * (1.5 - fx) ** 2, wx1 = 0.75 - (fx - 1) ** 2, wx2 = 0.5 * (fx - 0.5) ** 2;
       const wy0 = 0.5 * (1.5 - fy) ** 2, wy1 = 0.75 - (fy - 1) ** 2, wy2 = 0.5 * (fy - 0.5) ** 2;
       const mvx = pMass * vx[p], mvy = pMass * vy[p];
+      const wet = mat[p] === WATER;
       for (let i = 0; i < 3; i++) {
         const wx = i === 0 ? wx0 : i === 1 ? wx1 : wx2;
         const dpx = (i - fx) * dx;
@@ -365,6 +371,7 @@ export class MPM {
           const dpy = (j - fy) * dx;
           const idx = (by + j) * n + (bx + i);
           gm[idx] += w * pMass;
+          if (wet) gmw[idx] += w * pMass;
           gvx[idx] += w * (mvx + A00 * dpx + A01 * dpy);
           gvy[idx] += w * (mvy + A10 * dpx + A11 * dpy);
         }
@@ -376,7 +383,7 @@ export class MPM {
 
   // Phase 2: momentum -> velocity, external forces, boundary conditions.
   gridUpdate() {
-    const { n, dx, dt, gm, gvx, gvy, mouse, obsD, obsNx, obsNy, tool } = this;
+    const { n, dx, dt, gm, gvx, gvy, gmw, mouse, obsD, obsNx, obsNy, tool } = this;
     const g = this.gravity;
     const r = mouse.radius, r2 = r * r;
     const blend = 1 - Math.exp(-dt * 400);
@@ -420,11 +427,16 @@ export class MPM {
           }
         }
         // separating walls at 3 cells from each edge: nodes on or beyond the wall line may not
-        // move into it (including the node on the line, so material stops at the line itself)
-        if (i <= 3 && vx < 0) vx = 0;
-        if (i >= n - 3 && vx > 0) vx = 0;
-        if (j <= 3 && vy < 0) vy = 0;
-        if (j >= n - 3 && vy > 0) vy = 0;
+        // move into it (including the node on the line, so material stops at the line itself).
+        // The speed removed into the wall sets the Coulomb friction on the sliding component.
+        // Water slips (its viscous boundary layer is far thinner than a cell); snow and jelly
+        // take the full μ, and mixed nodes their share. Obstacles and tools keep μ for every
+        // material: water sliding freely along the thin bowl wall seeps through it.
+        const mu = this.friction * (1 - gmw[idx] / m);
+        if (i <= 3 && vx < 0) { vy = slide(vy, -mu * vx); vx = 0; }
+        if (i >= n - 3 && vx > 0) { vy = slide(vy, mu * vx); vx = 0; }
+        if (j <= 3 && vy < 0) { vx = slide(vx, -mu * vy); vy = 0; }
+        if (j >= n - 3 && vy > 0) { vx = slide(vx, mu * vy); vy = 0; }
         gvx[idx] = vx; gvy[idx] = vy;
       }
     }
@@ -521,6 +533,32 @@ export class MPM {
   }
 
   // ---- inspection helpers -----------------------------------------------------------------
+
+  // True once the explicit integration has gone unstable: particles are no longer finite or move
+  // absurdly fast. Normal motion stays below about 16 box/s even at the strongest gravity, while an
+  // instability passes 400 within a frame or two. (Volume J is no test: soft material is legitimately
+  // crushed to almost nothing on impact.)
+  blewUp() {
+    const { count, vx, vy } = this;
+    let bad = 0;
+    for (let p = 0; p < count; p++) if (!(vx[p] * vx[p] + vy[p] * vy[p] < 1600)) bad++; // also catches NaN
+    return bad > 0.005 * count;
+  }
+
+  // Singular values of F, largest first: how much the material around p is stretched and squeezed.
+  stretches(p) {
+    const a = this.F00[p], b = this.F01[p], c = this.F10[p], d = this.F11[p];
+    const s1 = Math.hypot(a + d, b - c), s2 = Math.hypot(a - d, b + c);
+    return [(s1 + s2) / 2, Math.abs(s1 - s2) / 2];
+  }
+
+  // How many cells an elastic wave crosses in one substep, for material stiffened by h.
+  // The explicit integration needs this to stay below about 1. Density is 1.
+  waveCells(h = 1) {
+    const { E, nu } = this;
+    const pWave = E * (1 - nu) / ((1 + nu) * (1 - 2 * nu)); // λ + 2μ
+    return Math.sqrt(h * pWave) * this.dt * this.invDx;
+  }
 
   // Velocity stored at a node, whether the grid currently holds momentum (after P2G) or velocity.
   nodeVelocity(idx, out) {

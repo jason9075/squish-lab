@@ -72,3 +72,5 @@ export const OBSTACLES = {
     shapes: [box(0.84, 0.13, 0.16, 0.1), box(0.9, 0.32, 0.1, 0.09), box(0.62, 0.08, 0.06, 0.05)],
   },
 };
+
+export const isUtensil = (tool) => tool in UTENSILS;

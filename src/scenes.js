@@ -2,6 +2,8 @@ import { WATER, JELLY, SNOW } from './mpm.js';
 
 // Initial conditions. Coordinates are in the unit box; walls are 3 cells thick.
 // Particles that would start inside an obstacle are dropped by the simulator.
+// `lesson: true` scenes are used by the guided lessons only and stay out of the Preset menu.
+// `pick` selects the particle nearest to that point for the inspector.
 export const SCENES = {
   three: {
     label: 'Three materials',
@@ -50,5 +52,28 @@ export const SCENES = {
   empty: {
     label: 'Empty box',
     build() {},
+  },
+  blob: {
+    label: 'Jelly hitting the floor',
+    lesson: true,
+    build(sim) {
+      sim.addBox(0.42, 0.05, 0.16, 0.12, JELLY, 1.5, -3);
+    },
+  },
+  single: {
+    label: 'One particle',
+    lesson: true,
+    pick: [0.5, 0.5],
+    build(sim) {
+      sim.addParticle(0.5 + 0.3 * sim.dx, 0.5 + 0.2 * sim.dx, JELLY);
+    },
+  },
+  block: {
+    label: 'Jelly block',
+    lesson: true,
+    pick: [0.5, 0.2],
+    build(sim) {
+      sim.addBox(0.35, 0.05, 0.3, 0.3, JELLY);
+    },
   },
 };
